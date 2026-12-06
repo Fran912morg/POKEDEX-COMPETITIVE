@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pokédex</title>
+    <link rel="stylesheet" href="style.css">
+      <link rel="icon" type="image/x-icon" href="/assets/Poké_Ball_icon.svg.ico">
+</head>
+<body>
+    <div class="rottom">
+        <div class="eye-container">
+            <div class="eye"></div>
+            <div class="eye"></div>
+        </div>
+
+        <div class="tab-nav" role="tablist">
+            <button class="tab-btn active" type="button" data-tab="pokedex" role="tab" aria-selected="true">Pokédex</button>
+            <button class="tab-btn" type="button" data-tab="speed" role="tab" aria-selected="false">Speed</button>
+            <button class="tab-btn" type="button" data-tab="comparator" role="tab" aria-selected="false">Comparator</button>
+            <button class="tab-btn" type="button" data-tab="damage" role="tab" aria-selected="false">Damage Calc</button>
+            <button class="tab-btn" type="button" data-tab="random-damage" role="tab" aria-selected="false">Random Damage Calc</button>
+            <button class="tab-btn" type="button" data-tab="dex" role="tab" aria-selected="false">Dex</button>
+        </div>
+
+        <div class="content" id="pokedexView">
+            <div class="topbar">
+                <h1>Search the Pokédex</h1>
+                <div class="topbar-actions">
+                    <button id="themeToggle" class="theme-toggle" type="button">Dark mode</button>
+                    <label class="search-box" for="pokemonSearch">
+                        <span class="search-icon"></span>
+                        <input id="pokemonSearch" type="text" placeholder="Search for a Pokémon..." />
+                    </label>
+                </div>
+            </div>
+
+            <div id="pokemonList" class="pokedex-grid"></div>
+        </div>
+
+        <div class="content hidden" id="speedView">
+            <div class="topbar">
+                <h1>Speed Table</h1>
+                <div class="topbar-actions">
+                    <label class="search-box" for="speedSearch">
+                        <span class="search-icon"></span>
+                        <input id="speedSearch" type="text" placeholder="Search by name or exact speed..." />
+                    </label>
+                </div>
+            </div>
+
+            <div id="speedList" class="pokedex-grid speed-list"></div>
+        </div>
+
+        <div class="content hidden" id="comparatorView">
+            <div class="topbar">
+                <h1>Pokémon Comparator</h1>
+            </div>
+            <p class="comparator-hint">Choose up to 3 Pokémon to compare them: stats, types, abilities, and their real stats under the Pokémon Champions system.</p>
+            <div id="comparatorSlots" class="comparator-slots"></div>
+            <div id="comparatorChart" class="comparator-chart"></div>
+            <div id="comparatorInsights" class="comparator-insights"></div>
+        </div>
+
+        <div class="content hidden" id="damageView">
+            <div class="topbar">
+                <h1 id="damageTitle">Damage Calculator</h1>
+            </div>
+            <p id="damageHint" class="comparator-hint">Set up each Pokémon's ability, item, EVs/Nature, moves and in-battle stat stages in the Setup tab, then switch to the Field tab for weather, terrain and side conditions. The actual damage output is coming in the next step.</p>
+
+            <div class="damage-subnav" role="tablist">
+                <button class="damage-subtab-btn active" type="button" data-damage-subtab="setup" role="tab" aria-selected="true">Pokémon Setup</button>
+                <button class="damage-subtab-btn" type="button" data-damage-subtab="field" role="tab" aria-selected="false">Field</button>
+            </div>
+
+            <div id="damageSpeedIndicator" class="damage-speed-indicator hidden"></div>
+
+            <div id="damageSlots" class="damage-slots"></div>
+            <div id="damageImportPanel" class="damage-import-panel"></div>
+            <div id="damageFieldPanel" class="damage-field-panel hidden"></div>
+        </div>
+
+        <div class="content hidden" id="dexView">
+            <div class="topbar">
+                <h1>Dex</h1>
+            </div>
+
+            <div class="damage-subnav" role="tablist">
+                <button class="dex-subtab-btn active" type="button" data-dex-subtab="moves" role="tab" aria-selected="true">Moves</button>
+                <button class="dex-subtab-btn" type="button" data-dex-subtab="items" role="tab" aria-selected="false">Items</button>
+                <button class="dex-subtab-btn" type="button" data-dex-subtab="abilities" role="tab" aria-selected="false">Abilities</button>
+                <button class="dex-subtab-btn" type="button" data-dex-subtab="sets" role="tab" aria-selected="false">Popular Sets</button>
+            </div>
+
+            <div id="dexSectionMoves" class="dex-section">
+                <div class="dex-layout">
+                    <div class="dex-list-panel">
+                        <label class="search-box" for="dexMovesSearch">
+                            <span class="search-icon"></span>
+                            <input id="dexMovesSearch" type="text" placeholder="Search a move..." data-dex-search="moves" />
+                        </label>
+                        <div class="dex-list" data-dex-list="moves"></div>
+                    </div>
+                    <div class="dex-detail-panel" data-dex-detail="moves"></div>
+                </div>
+            </div>
+
+            <div id="dexSectionItems" class="dex-section hidden">
+                <div class="dex-layout">
+                    <div class="dex-list-panel">
+                        <label class="search-box" for="dexItemsSearch">
+                            <span class="search-icon"></span>
+                            <input id="dexItemsSearch" type="text" placeholder="Search an item..." data-dex-search="items" />
+                        </label>
+                        <div class="dex-list" data-dex-list="items"></div>
+                    </div>
+                    <div class="dex-detail-panel" data-dex-detail="items"></div>
+                </div>
+            </div>
+
+            <div id="dexSectionAbilities" class="dex-section hidden">
+                <div class="dex-layout">
+                    <div class="dex-list-panel">
+                        <label class="search-box" for="dexAbilitiesSearch">
+                            <span class="search-icon"></span>
+                            <input id="dexAbilitiesSearch" type="text" placeholder="Search an ability..." data-dex-search="abilities" />
+                        </label>
+                        <div class="dex-list" data-dex-list="abilities"></div>
+                    </div>
+                    <div class="dex-detail-panel" data-dex-detail="abilities"></div>
+                </div>
+            </div>
+
+            <div id="dexSectionSets" class="dex-section hidden">
+                <div class="dex-layout">
+                    <div class="dex-list-panel">
+                        <label class="search-box" for="dexSetsSearch">
+                            <span class="search-icon"></span>
+                            <input id="dexSetsSearch" type="text" placeholder="Search a Pokémon..." data-dex-search="sets" />
+                        </label>
+                        <p class="dex-sets-hint">Curated Regulation M-C sets. Only Pokémon that already have a set are listed.</p>
+                        <div class="dex-list" data-dex-list="sets"></div>
+                    </div>
+                    <div class="dex-detail-panel" data-dex-detail="sets"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="pokemonModal" class="modal hidden" aria-hidden="true">
+        <div class="modal-backdrop" data-close="true"></div>
+        <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+            <button class="modal-close" type="button" data-close="true" aria-label="Close">×</button>
+            <div id="modalContent" class="modal-content"></div>
+        </div>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>
