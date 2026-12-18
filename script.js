@@ -788,6 +788,8 @@ const movesView = {
     maxPower: '',
     sortKey: 'name',
     sortDir: 1,
+    openMove: null,     // movimiento con el submenú de descripción abierto
+    failedMove: null,   // movimiento cuyo detalle no se pudo cargar
     total: 0,
     done: 0,
     token: 0,
@@ -812,6 +814,8 @@ function openMovesView(pokemon) {
         maxPower: '',
         sortKey: 'name',
         sortDir: 1,
+        openMove: null,
+        failedMove: null,
         total: pokemon.moves.length,
         done: 0,
         renderQueued: false
@@ -850,6 +854,7 @@ function openMovesView(pokemon) {
 
             <div class="mv-status">
                 <span data-moves-count></span>
+                <span class="mv-hint">Click a move to see what it does</span>
                 <span data-moves-progress></span>
             </div>
 
@@ -911,6 +916,60 @@ function movesViewPowerCell(data) {
     return data.category === 'status' ? '—' : 'Varies';
 }
 
+// Submenú con la descripción completa de un movimiento. Usa el mismo detalle
+// que la Dex (fetchMoveDetail) y comparte su caché, así que si ya se vio en la
+// Dex o en otro Pokémon aparece al instante.
+function movesViewDetailHtml(name) {
+    const detail = dexDetailCache.moves[name];
+
+    if (!detail) {
+        return movesView.failedMove === name
+            ? '<p class="mv-detail-status">Could not load this move\'s details.</p>'
+            : '<p class="mv-detail-status">Loading...</p>';
+    }
+
+    const statChanges = detail.statChanges && detail.statChanges.length > 0
+        ? `<div class="dex-chip-row">${detail.statChanges.map((sc) => `
+                <span class="dex-chip ${sc.change > 0 ? 'positive' : 'negative'}">${sc.change > 0 ? '+' : ''}${sc.change} ${sc.stat}</span>
+            `).join('')}</div>`
+        : '';
+
+    return `
+        ${dexFactsHtml(detail.facts)}
+        <div class="dex-block">
+            <h4>What it does</h4>
+            <p>${detail.effect || 'No effect description is available for this move yet.'}</p>
+            ${statChanges}
+        </div>
+        ${detail.flavor ? `<div class="dex-block"><h4>In-game description</h4><p class="dex-flavor">${detail.flavor}</p></div>` : ''}
+    `;
+}
+
+async function toggleMovesViewDetail(name) {
+    if (movesView.openMove === name) {
+        movesView.openMove = null;
+        renderMovesViewRows();
+        return;
+    }
+
+    movesView.openMove = name;
+    movesView.failedMove = null;
+    renderMovesViewRows();
+
+    if (dexDetailCache.moves[name]) return;
+
+    const token = movesView.token;
+    const entry = movesView.pokemon.moves.find((move) => move.name === name);
+    try {
+        dexDetailCache.moves[name] = await fetchMoveDetail(entry);
+    } catch (error) {
+        movesView.failedMove = name;
+    }
+    if (movesView.token === token && movesView.openMove === name) {
+        renderMovesViewRows();
+    }
+}
+
 function renderMovesViewRows() {
     const body = modalContent.querySelector('[data-moves-body]');
     if (!body || !movesView.pokemon) return;
@@ -960,18 +1019,23 @@ function renderMovesViewRows() {
     body.innerHTML = rows.length === 0
         ? `<tr><td colspan="5" class="mv-empty">${needsData && movesView.done < movesView.total ? 'Loading move data…' : 'No moves match these filters.'}</td></tr>`
         : rows.map((row) => {
+            const isOpen = movesView.openMove === row.name;
+            const detailRow = isOpen
+                ? `<tr class="mv-detail-row"><td colspan="5"><div class="mv-detail">${movesViewDetailHtml(row.name)}</div></td></tr>`
+                : '';
             if (!row.data) {
-                return `<tr><td>${row.label}</td><td class="mv-pending" colspan="4">…</td></tr>`;
+                return `<tr class="mv-row ${isOpen ? 'open' : ''}" data-move-name="${row.name}"><td>${row.label}</td><td class="mv-pending" colspan="4">…</td></tr>${detailRow}`;
             }
             const d = row.data;
             return `
-                <tr>
+                <tr class="mv-row ${isOpen ? 'open' : ''}" data-move-name="${row.name}">
                     <td>${row.label}</td>
                     <td><span class="mv-type mv-type-${d.type}">${translateType(d.type)}</span></td>
                     <td><span class="mv-cat mv-cat-${d.category}">${MOVE_CATEGORY_LABELS[d.category] || d.category}</span></td>
                     <td class="num">${movesViewPowerCell(d)}</td>
                     <td class="num">${d.accuracy === null || d.accuracy === undefined ? '—' : `${d.accuracy}%`}</td>
                 </tr>
+                ${detailRow}
             `;
         }).join('');
 
@@ -1068,6 +1132,11 @@ pokemonModal.addEventListener('click', (event) => {
             movesView.sortDir = key === 'power' || key === 'accuracy' ? -1 : 1;
         }
         renderMovesViewRows();
+        return;
+    }
+    const moveRow = event.target.closest('[data-move-name]');
+    if (moveRow) {
+        toggleMovesViewDetail(moveRow.dataset.moveName);
         return;
     }
     if (event.target.closest('[data-moves-reset]')) {

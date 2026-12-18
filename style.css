@@ -2650,3 +2650,36 @@ body {
     max-height: 45vh;
   }
 }
+
+/* ===== Submenú de descripción de un movimiento ===== */
+.mv-row {
+  cursor: pointer;
+}
+.mv-row.open {
+  background: var(--surface-alt);
+}
+.mv-row.open td:first-child {
+  color: var(--accent);
+  font-weight: 700;
+}
+.mv-hint {
+  margin-left: auto;
+  margin-right: auto;
+  opacity: 0.8;
+}
+.mv-detail-row td {
+  padding: 0;
+  background: var(--surface-alt);
+}
+.mv-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  border-left: 3px solid var(--accent);
+  white-space: normal;
+}
+.mv-detail-status {
+  color: var(--text-soft);
+  font-size: 0.85rem;
+}
