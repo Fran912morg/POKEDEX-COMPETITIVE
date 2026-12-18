@@ -706,6 +706,7 @@ speedSearchInput.addEventListener('input', (event) => {
 });
 
 async function openPokemonModal(pokemon) {
+    movesView.token += 1; // corta la carga de movimientos de la vista anterior
     selectedPokemon = pokemon;
     pokemonModal.classList.remove('hidden');
     pokemonModal.setAttribute('aria-hidden', 'false');
@@ -761,6 +762,7 @@ async function openPokemonModal(pokemon) {
                         </div>
                     `).join('')}
                 </div>
+                <button type="button" class="modal-moves-btn" data-open-moves>📖 View learnable moves (${pokemon.moves.length})</button>
                 <div class="modal-nav">
                     <button class="modal-nav-button" type="button" data-nav="prev">← Previous</button>
                     <button class="modal-nav-button" type="button" data-nav="next">Next →</button>
@@ -772,7 +774,226 @@ async function openPokemonModal(pokemon) {
     }
 }
 
+// ===== Vista "Learnable moves" dentro de la ficha del Pokémon =====
+// Muestra todos los movimientos que el Pokémon puede aprender, con buscador y
+// filtros por tipo, categoría y potencia. Los datos de cada movimiento (tipo,
+// categoría, potencia, precisión) se piden a PokeAPI y se guardan en
+// moveDataCache, el mismo caché que usa la calculadora de daño.
+const movesView = {
+    pokemon: null,
+    term: '',
+    type: '',
+    category: '',
+    minPower: '',
+    maxPower: '',
+    sortKey: 'name',
+    sortDir: 1,
+    total: 0,
+    done: 0,
+    token: 0,
+    renderQueued: false
+};
+
+const MOVE_CATEGORY_LABELS = { physical: 'Physical', special: 'Special', status: 'Status' };
+
+function movesViewTypeOptions() {
+    return Object.keys(TYPE_CHART)
+        .map((type) => `<option value="${type}">${translateType(type)}</option>`)
+        .join('');
+}
+
+function openMovesView(pokemon) {
+    Object.assign(movesView, {
+        pokemon,
+        term: '',
+        type: '',
+        category: '',
+        minPower: '',
+        maxPower: '',
+        sortKey: 'name',
+        sortDir: 1,
+        total: pokemon.moves.length,
+        done: 0,
+        renderQueued: false
+    });
+    movesView.token += 1;
+    const token = movesView.token;
+
+    modalContent.innerHTML = `
+        <div class="modal-moves-view">
+            <div class="mv-header">
+                <button type="button" class="mv-back" data-moves-back>← Back to details</button>
+                <h2>${pokemon.name} — Learnable moves</h2>
+                <img class="mv-sprite" src="${pokemon.image}" alt="${pokemon.name}" />
+            </div>
+
+            <div class="mv-filters">
+                <input type="text" class="mv-search" placeholder="Search a move..." data-moves-filter="term" />
+                <select data-moves-filter="type" aria-label="Filter by type">
+                    <option value="">All types</option>
+                    ${movesViewTypeOptions()}
+                </select>
+                <select data-moves-filter="category" aria-label="Filter by category">
+                    <option value="">All categories</option>
+                    <option value="physical">Physical</option>
+                    <option value="special">Special</option>
+                    <option value="status">Status</option>
+                </select>
+                <div class="mv-power">
+                    <span>Power</span>
+                    <input type="number" min="0" max="300" placeholder="Min" data-moves-filter="minPower" aria-label="Minimum power" />
+                    <span>–</span>
+                    <input type="number" min="0" max="300" placeholder="Max" data-moves-filter="maxPower" aria-label="Maximum power" />
+                </div>
+                <button type="button" class="mv-reset" data-moves-reset>Clear filters</button>
+            </div>
+
+            <div class="mv-status">
+                <span data-moves-count></span>
+                <span data-moves-progress></span>
+            </div>
+
+            <div class="mv-table-wrap">
+                <table class="mv-table">
+                    <thead>
+                        <tr>
+                            <th data-moves-sort="name">Move</th>
+                            <th data-moves-sort="type">Type</th>
+                            <th data-moves-sort="category">Category</th>
+                            <th data-moves-sort="power" class="num">Power</th>
+                            <th data-moves-sort="accuracy" class="num">Acc.</th>
+                        </tr>
+                    </thead>
+                    <tbody data-moves-body></tbody>
+                </table>
+            </div>
+        </div>
+    `;
+
+    renderMovesViewRows();
+    loadMovesViewData(token);
+}
+
+async function loadMovesViewData(token) {
+    const pokemon = movesView.pokemon;
+    const queue = pokemon.moves.filter((move) => !moveDataCache[move.name]);
+    movesView.done = movesView.total - queue.length;
+
+    const worker = async () => {
+        while (queue.length > 0 && movesView.token === token) {
+            const move = queue.shift();
+            await getMoveData(move.name, move.url);
+            movesView.done += 1;
+            scheduleMovesViewRender(token);
+        }
+    };
+
+    await Promise.all(Array.from({ length: 8 }, worker));
+
+    if (movesView.token === token) {
+        movesView.done = movesView.total;
+        renderMovesViewRows();
+    }
+}
+
+// Vuelve a dibujar como máximo ~6 veces por segundo mientras llegan datos.
+function scheduleMovesViewRender(token) {
+    if (movesView.renderQueued) return;
+    movesView.renderQueued = true;
+    setTimeout(() => {
+        movesView.renderQueued = false;
+        if (movesView.token === token) renderMovesViewRows();
+    }, 160);
+}
+
+function movesViewPowerCell(data) {
+    if (data.power !== null && data.power !== undefined) return data.power;
+    return data.category === 'status' ? '—' : 'Varies';
+}
+
+function renderMovesViewRows() {
+    const body = modalContent.querySelector('[data-moves-body]');
+    if (!body || !movesView.pokemon) return;
+
+    const { term, type, category, sortKey, sortDir } = movesView;
+    const minPower = movesView.minPower === '' ? null : Number(movesView.minPower);
+    const maxPower = movesView.maxPower === '' ? null : Number(movesView.maxPower);
+    const needsData = Boolean(type || category || minPower !== null || maxPower !== null);
+    const normalizedTerm = term.trim().toLowerCase().replace(/-/g, ' ');
+
+    let rows = movesView.pokemon.moves.map((move) => ({
+        name: move.name,
+        label: capitalizeWords(move.name),
+        data: moveDataCache[move.name] || null
+    }));
+
+    rows = rows.filter((row) => {
+        if (normalizedTerm && !row.name.replace(/-/g, ' ').includes(normalizedTerm)) return false;
+        if (!needsData) return true;
+        if (!row.data) return false; // todavía no se cargó: no se puede filtrar
+        if (type && row.data.type !== type) return false;
+        if (category && row.data.category !== category) return false;
+        if (minPower !== null || maxPower !== null) {
+            if (row.data.power === null || row.data.power === undefined) return false;
+            if (minPower !== null && row.data.power < minPower) return false;
+            if (maxPower !== null && row.data.power > maxPower) return false;
+        }
+        return true;
+    });
+
+    const sortValue = (row) => {
+        if (sortKey === 'name') return row.name;
+        if (!row.data) return sortKey === 'type' || sortKey === 'category' ? '~' : -1;
+        if (sortKey === 'type') return row.data.type;
+        if (sortKey === 'category') return row.data.category;
+        const value = row.data[sortKey];
+        return value === null || value === undefined ? -1 : value;
+    };
+    rows.sort((a, b) => {
+        const va = sortValue(a);
+        const vb = sortValue(b);
+        if (va < vb) return -1 * sortDir;
+        if (va > vb) return 1 * sortDir;
+        return a.name.localeCompare(b.name);
+    });
+
+    body.innerHTML = rows.length === 0
+        ? `<tr><td colspan="5" class="mv-empty">${needsData && movesView.done < movesView.total ? 'Loading move data…' : 'No moves match these filters.'}</td></tr>`
+        : rows.map((row) => {
+            if (!row.data) {
+                return `<tr><td>${row.label}</td><td class="mv-pending" colspan="4">…</td></tr>`;
+            }
+            const d = row.data;
+            return `
+                <tr>
+                    <td>${row.label}</td>
+                    <td><span class="mv-type mv-type-${d.type}">${translateType(d.type)}</span></td>
+                    <td><span class="mv-cat mv-cat-${d.category}">${MOVE_CATEGORY_LABELS[d.category] || d.category}</span></td>
+                    <td class="num">${movesViewPowerCell(d)}</td>
+                    <td class="num">${d.accuracy === null || d.accuracy === undefined ? '—' : `${d.accuracy}%`}</td>
+                </tr>
+            `;
+        }).join('');
+
+    const countEl = modalContent.querySelector('[data-moves-count]');
+    if (countEl) countEl.textContent = `${rows.length} of ${movesView.total} moves`;
+
+    const progressEl = modalContent.querySelector('[data-moves-progress]');
+    if (progressEl) {
+        progressEl.textContent = movesView.done < movesView.total
+            ? `Loading move data… ${movesView.done}/${movesView.total}`
+            : '';
+    }
+
+    modalContent.querySelectorAll('[data-moves-sort]').forEach((th) => {
+        const active = th.dataset.movesSort === sortKey;
+        th.classList.toggle('sorted', active);
+        th.dataset.dir = active ? (sortDir === 1 ? '▲' : '▼') : '';
+    });
+}
+
 function closeModal() {
+    movesView.token += 1;
     pokemonModal.classList.add('hidden');
     pokemonModal.setAttribute('aria-hidden', 'true');
 }
@@ -810,6 +1031,15 @@ function handleAbilityActivate(event) {
     return true;
 }
 
+function handleMovesFilterChange(event) {
+    const field = event.target.closest('[data-moves-filter]');
+    if (!field) return;
+    movesView[field.dataset.movesFilter] = field.value;
+    renderMovesViewRows();
+}
+pokemonModal.addEventListener('input', handleMovesFilterChange);
+pokemonModal.addEventListener('change', handleMovesFilterChange);
+
 pokemonModal.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' || event.key === ' ') {
         if (handleAbilityActivate(event)) event.preventDefault();
@@ -818,6 +1048,34 @@ pokemonModal.addEventListener('keydown', (event) => {
 
 pokemonModal.addEventListener('click', (event) => {
     if (handleAbilityActivate(event)) return;
+
+    if (event.target.closest('[data-open-moves]') && selectedPokemon) {
+        openMovesView(selectedPokemon);
+        return;
+    }
+    if (event.target.closest('[data-moves-back]') && movesView.pokemon) {
+        openPokemonModal(movesView.pokemon);
+        return;
+    }
+    const sortHeader = event.target.closest('[data-moves-sort]');
+    if (sortHeader) {
+        const key = sortHeader.dataset.movesSort;
+        if (movesView.sortKey === key) {
+            movesView.sortDir *= -1;
+        } else {
+            movesView.sortKey = key;
+            // Potencia y precisión arrancan de mayor a menor; el resto A→Z.
+            movesView.sortDir = key === 'power' || key === 'accuracy' ? -1 : 1;
+        }
+        renderMovesViewRows();
+        return;
+    }
+    if (event.target.closest('[data-moves-reset]')) {
+        Object.assign(movesView, { term: '', type: '', category: '', minPower: '', maxPower: '' });
+        modalContent.querySelectorAll('[data-moves-filter]').forEach((el) => { el.value = ''; });
+        renderMovesViewRows();
+        return;
+    }
 
     if (event.target.matches('[data-close="true"]')) {
         closeModal();
