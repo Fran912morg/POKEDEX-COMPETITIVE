@@ -762,7 +762,7 @@ async function openPokemonModal(pokemon) {
                         </div>
                     `).join('')}
                 </div>
-                <button type="button" class="modal-moves-btn" data-open-moves>📖 View learnable moves (${pokemon.moves.length})</button>
+                <button type="button" class="modal-moves-btn" data-open-moves>View learnable moves (${pokemon.moves.length})</button>
                 <div class="modal-nav">
                     <button class="modal-nav-button" type="button" data-nav="prev">← Previous</button>
                     <button class="modal-nav-button" type="button" data-nav="next">Next →</button>
