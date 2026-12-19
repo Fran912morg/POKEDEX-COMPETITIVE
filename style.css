@@ -2704,3 +2704,4 @@ body {
 .mv-learn-egg { background: rgba(250, 204, 21, 0.16); color: #facc15; border-color: rgba(250, 204, 21, 0.4); }
 .mv-learn-tutor { background: rgba(192, 132, 252, 0.16); color: #c084fc; border-color: rgba(192, 132, 252, 0.4); }
 .mv-learn-other { background: var(--surface-alt); color: var(--text-soft); border-color: var(--border-soft); }
+.mv-learn-train { background: rgba(251, 146, 60, 0.16); color: #fb923c; border-color: rgba(251, 146, 60, 0.4); }

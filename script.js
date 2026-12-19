@@ -175,27 +175,40 @@ function versionGroupRank(name) {
     return index === -1 ? 999 : index;
 }
 
-// Devuelve cómo aprende el Pokémon un movimiento, según el juego más reciente
-// donde aparece: [['level-up', 12], ['egg', 0], ...]. Un mismo movimiento puede
-// aprenderse por varias vías a la vez.
+// Devuelve cómo aprende el Pokémon un movimiento: [['level-up', 12], ['train', 0], ...].
+//  - Nivel / MT / huevo / tutor: del juego principal más reciente donde aparece.
+//  - 'train': PokeAPI tiene el juego Pokémon Champions, donde los movimientos se
+//    enseñan desde el menú de entrenamiento. Se agrega aparte, para que no tape
+//    cómo se aprende el movimiento en los juegos principales.
+const CHAMPIONS_VERSION_GROUP = 'champions';
+
 function pickLatestLearnInfo(details) {
     if (!details || details.length === 0) return [];
 
-    const bestRank = Math.max(...details.map((d) => versionGroupRank(d.version_group.name)));
+    const mainDetails = details.filter((d) => d.version_group.name !== CHAMPIONS_VERSION_GROUP);
+    const inChampions = details.some((d) => d.version_group.name === CHAMPIONS_VERSION_GROUP);
+
     const seen = new Set();
     const methods = [];
+    const addMethod = (method, level) => {
+        const key = `${method}-${level}`;
+        if (!seen.has(key)) {
+            seen.add(key);
+            methods.push([method, level]);
+        }
+    };
 
-    details
-        .filter((d) => versionGroupRank(d.version_group.name) === bestRank)
-        .forEach((d) => {
-            const method = d.move_learn_method.name;
-            const level = method === 'level-up' ? d.level_learned_at : 0;
-            const key = `${method}-${level}`;
-            if (!seen.has(key)) {
-                seen.add(key);
-                methods.push([method, level]);
-            }
-        });
+    if (mainDetails.length > 0) {
+        const bestRank = Math.max(...mainDetails.map((d) => versionGroupRank(d.version_group.name)));
+        mainDetails
+            .filter((d) => versionGroupRank(d.version_group.name) === bestRank)
+            .forEach((d) => {
+                const method = d.move_learn_method.name;
+                addMethod(method, method === 'level-up' ? d.level_learned_at : 0);
+            });
+    }
+
+    if (inChampions) addMethod('train', 0);
 
     return methods;
 }
@@ -828,6 +841,7 @@ async function openPokemonModal(pokemon) {
 // moveDataCache, el mismo caché que usa la calculadora de daño.
 const movesView = {
     pokemon: null,
+    moves: [],          // movimientos del Pokémon + huevos heredados de su preevolución
     term: '',
     type: '',
     category: '',
@@ -851,7 +865,17 @@ const LEARN_METHOD_LABELS = {
     'level-up': 'Level-up',
     machine: 'TM',
     egg: 'Egg move',
-    tutor: 'Tutor'
+    tutor: 'Tutor',
+    train: 'Train'
+};
+
+const LEARN_METHOD_TITLES = {
+    'level-up': 'Learned by leveling up',
+    machine: 'Taught with a TM (technical machine)',
+    egg: 'Inherited from the parents (egg move)',
+    tutor: 'Taught by a move tutor',
+    train: 'Taught via the training menu in Pokémon Champions',
+    reminder: 'Taught by the Move Reminder'
 };
 
 function learnMethodGroup(method) {
@@ -867,13 +891,14 @@ function learnChipHtml([method, level]) {
     } else {
         label = LEARN_METHOD_LABELS[method] || capitalizeWords(method);
     }
-    return `<span class="mv-learn mv-learn-${group}">${label}</span>`;
+    const title = LEARN_METHOD_TITLES[method] || '';
+    return `<span class="mv-learn mv-learn-${group}" title="${title}">${label}</span>`;
 }
 
 // Valor para ordenar: primero los de nivel (por nivel), después MT, huevo, tutor.
 function learnSortValue(learn) {
     if (!learn || learn.length === 0) return 9999;
-    const order = { machine: 1000, egg: 1100, tutor: 1200 };
+    const order = { machine: 1000, egg: 1100, tutor: 1200, train: 1250 };
     return Math.min(...learn.map(([method, level]) => (
         method === 'level-up' ? level : (order[method] || 1300)
     )));
@@ -883,6 +908,48 @@ function movesViewTypeOptions() {
     return Object.keys(TYPE_CHART)
         .map((type) => `<option value="${type}">${translateType(type)}</option>`)
         .join('');
+}
+
+// En los juegos recientes PokeAPI anota los movimientos huevo solo en la primera
+// etapa de la línea evolutiva (Litten), no en Incineroar. Para mostrarlos igual,
+// se heredan de las preevoluciones: devuelve la lista de movimientos del Pokémon
+// con el huevo agregado donde corresponde, y suma los huevos que Incineroar no
+// tenía listados.
+function withInheritedEggMoves(pokemon) {
+    const ancestors = [];
+    let species = EVOLVES_FROM[pokemon.speciesSlug];
+    while (species && ancestors.length < 5) {
+        ancestors.push(species);
+        species = EVOLVES_FROM[species];
+    }
+    if (ancestors.length === 0) return pokemon.moves;
+
+    const eggRefs = new Map();
+    ancestors.forEach((ancestor) => {
+        const base = allPokemons.find((p) => p.speciesSlug === ancestor && !p.isMega);
+        if (!base) return;
+        base.moves.forEach((move) => {
+            if ((move.learn || []).some(([method]) => method === 'egg')) {
+                eggRefs.set(move.name, move);
+            }
+        });
+    });
+    if (eggRefs.size === 0) return pokemon.moves;
+
+    const merged = pokemon.moves.map((move) => {
+        const learn = move.learn || [];
+        if (eggRefs.has(move.name) && !learn.some(([method]) => method === 'egg')) {
+            return { ...move, learn: [...learn, ['egg', 0]] };
+        }
+        return move;
+    });
+
+    const own = new Set(pokemon.moves.map((move) => move.name));
+    eggRefs.forEach((move, name) => {
+        if (!own.has(name)) merged.push({ name, url: move.url, learn: [['egg', 0]] });
+    });
+
+    return merged.sort((a, b) => a.name.localeCompare(b.name));
 }
 
 function openMovesView(pokemon) {
@@ -898,6 +965,7 @@ function openMovesView(pokemon) {
         sortDir: 1,
         openMove: null,
         failedMove: null,
+        moves: pokemon.moves,
         total: pokemon.moves.length,
         done: 0,
         renderQueued: false
@@ -931,6 +999,7 @@ function openMovesView(pokemon) {
                     <option value="machine">TM</option>
                     <option value="egg">Egg move</option>
                     <option value="tutor">Tutor</option>
+                    <option value="train">Train (Pokémon Champions)</option>
                 </select>
                 <div class="mv-power">
                     <span>Power</span>
@@ -966,12 +1035,21 @@ function openMovesView(pokemon) {
     `;
 
     renderMovesViewRows();
-    loadMovesViewData(token);
+
+    // Las cadenas evolutivas se cargan al abrir la página; si todavía no
+    // terminaron, se espera y recién ahí se arma la lista con los huevos.
+    ensureEvolutionDataLoaded().then(() => {
+        if (movesView.token !== token) return;
+        movesView.moves = withInheritedEggMoves(pokemon);
+        movesView.total = movesView.moves.length;
+        renderMovesViewRows();
+        loadMovesViewData(token);
+    });
 }
 
 async function loadMovesViewData(token) {
     const pokemon = movesView.pokemon;
-    const queue = pokemon.moves.filter((move) => !moveDataCache[move.name]);
+    const queue = movesView.moves.filter((move) => !moveDataCache[move.name]);
     movesView.done = movesView.total - queue.length;
 
     const worker = async () => {
@@ -1049,7 +1127,7 @@ async function toggleMovesViewDetail(name) {
     if (dexDetailCache.moves[name]) return;
 
     const token = movesView.token;
-    const entry = movesView.pokemon.moves.find((move) => move.name === name);
+    const entry = movesView.moves.find((move) => move.name === name);
     try {
         dexDetailCache.moves[name] = await fetchMoveDetail(entry);
     } catch (error) {
@@ -1070,7 +1148,7 @@ function renderMovesViewRows() {
     const needsData = Boolean(type || category || minPower !== null || maxPower !== null);
     const normalizedTerm = term.trim().toLowerCase().replace(/-/g, ' ');
 
-    let rows = movesView.pokemon.moves.map((move) => ({
+    let rows = movesView.moves.map((move) => ({
         name: move.name,
         label: capitalizeWords(move.name),
         learn: move.learn || [],
@@ -2211,13 +2289,18 @@ const FINAL_EVOLUTION_SPECIES = new Set();
 let evolutionDataLoaded = false;
 let evolutionDataLoadingPromise = null;
 
-function walkEvolutionChain(node) {
+// especie -> especie de la que evoluciona (Incineroar -> Torracat -> Litten).
+// Sirve para heredar los movimientos huevo de la primera etapa.
+const EVOLVES_FROM = {};
+
+function walkEvolutionChain(node, parentSpecies = null) {
     if (!node || !node.species) return;
+    if (parentSpecies) EVOLVES_FROM[node.species.name] = parentSpecies;
     if (!node.evolves_to || node.evolves_to.length === 0) {
         // Leaf of the chain = nothing left to evolve into = fully evolved.
         FINAL_EVOLUTION_SPECIES.add(node.species.name);
     } else {
-        node.evolves_to.forEach(walkEvolutionChain);
+        node.evolves_to.forEach((child) => walkEvolutionChain(child, node.species.name));
     }
 }
 
