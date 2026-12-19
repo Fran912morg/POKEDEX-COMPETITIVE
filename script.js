@@ -157,6 +157,49 @@ function formatVariantName(pokemon, speciesSlug) {
     return `${baseName} (${formatFormDescriptor(remainder)})`;
 }
 
+// Orden cronológico de los juegos de PokeAPI (version groups). Sirve para
+// quedarse con el dato del juego más reciente en el que el Pokémon tiene el
+// movimiento. Los juegos que no estén en la lista se consideran más nuevos.
+const VERSION_GROUP_ORDER = [
+    'red-blue', 'yellow', 'gold-silver', 'crystal', 'ruby-sapphire', 'emerald',
+    'firered-leafgreen', 'diamond-pearl', 'platinum', 'heartgold-soulsilver',
+    'black-white', 'colosseum', 'xd', 'black-2-white-2', 'x-y',
+    'omega-ruby-alpha-sapphire', 'sun-moon', 'ultra-sun-ultra-moon',
+    'lets-go-pikachu-lets-go-eevee', 'sword-shield', 'the-isle-of-armor',
+    'the-crown-tundra', 'brilliant-diamond-and-shining-pearl', 'legends-arceus',
+    'scarlet-violet', 'the-teal-mask', 'the-indigo-disk'
+];
+
+function versionGroupRank(name) {
+    const index = VERSION_GROUP_ORDER.indexOf(name);
+    return index === -1 ? 999 : index;
+}
+
+// Devuelve cómo aprende el Pokémon un movimiento, según el juego más reciente
+// donde aparece: [['level-up', 12], ['egg', 0], ...]. Un mismo movimiento puede
+// aprenderse por varias vías a la vez.
+function pickLatestLearnInfo(details) {
+    if (!details || details.length === 0) return [];
+
+    const bestRank = Math.max(...details.map((d) => versionGroupRank(d.version_group.name)));
+    const seen = new Set();
+    const methods = [];
+
+    details
+        .filter((d) => versionGroupRank(d.version_group.name) === bestRank)
+        .forEach((d) => {
+            const method = d.move_learn_method.name;
+            const level = method === 'level-up' ? d.level_learned_at : 0;
+            const key = `${method}-${level}`;
+            if (!seen.has(key)) {
+                seen.add(key);
+                methods.push([method, level]);
+            }
+        });
+
+    return methods;
+}
+
 function mapPokemonData(pokemon, overrides = {}) {
     return {
         id: formatId(pokemon.id),
@@ -182,7 +225,11 @@ function mapPokemonData(pokemon, overrides = {}) {
             isHidden: entry.is_hidden
         })),
         moves: (pokemon.moves || [])
-            .map((entry) => ({ name: entry.move.name, url: entry.move.url }))
+            .map((entry) => ({
+                name: entry.move.name,
+                url: entry.move.url,
+                learn: pickLatestLearnInfo(entry.version_group_details)
+            }))
             .sort((a, b) => a.name.localeCompare(b.name)),
         speciesUrl: pokemon.species.url,
         speciesSlug: pokemon.species.name,
@@ -784,6 +831,7 @@ const movesView = {
     term: '',
     type: '',
     category: '',
+    learnMethod: '',
     minPower: '',
     maxPower: '',
     sortKey: 'name',
@@ -798,6 +846,39 @@ const movesView = {
 
 const MOVE_CATEGORY_LABELS = { physical: 'Physical', special: 'Special', status: 'Status' };
 
+// ----- Cómo se aprende cada movimiento (nivel / MT / huevo / tutor) -----
+const LEARN_METHOD_LABELS = {
+    'level-up': 'Level-up',
+    machine: 'TM',
+    egg: 'Egg move',
+    tutor: 'Tutor'
+};
+
+function learnMethodGroup(method) {
+    return LEARN_METHOD_LABELS[method] ? method : 'other';
+}
+
+// Etiqueta corta de una vía de aprendizaje: "Lv. 12", "TM", "Egg move"...
+function learnChipHtml([method, level]) {
+    const group = learnMethodGroup(method);
+    let label;
+    if (method === 'level-up') {
+        label = level > 1 ? `Lv. ${level}` : (level === 1 ? 'Lv. 1' : 'On evolution');
+    } else {
+        label = LEARN_METHOD_LABELS[method] || capitalizeWords(method);
+    }
+    return `<span class="mv-learn mv-learn-${group}">${label}</span>`;
+}
+
+// Valor para ordenar: primero los de nivel (por nivel), después MT, huevo, tutor.
+function learnSortValue(learn) {
+    if (!learn || learn.length === 0) return 9999;
+    const order = { machine: 1000, egg: 1100, tutor: 1200 };
+    return Math.min(...learn.map(([method, level]) => (
+        method === 'level-up' ? level : (order[method] || 1300)
+    )));
+}
+
 function movesViewTypeOptions() {
     return Object.keys(TYPE_CHART)
         .map((type) => `<option value="${type}">${translateType(type)}</option>`)
@@ -810,6 +891,7 @@ function openMovesView(pokemon) {
         term: '',
         type: '',
         category: '',
+        learnMethod: '',
         minPower: '',
         maxPower: '',
         sortKey: 'name',
@@ -843,6 +925,13 @@ function openMovesView(pokemon) {
                     <option value="special">Special</option>
                     <option value="status">Status</option>
                 </select>
+                <select data-moves-filter="learnMethod" aria-label="Filter by how it is learned">
+                    <option value="">Any learn method</option>
+                    <option value="level-up">Level-up</option>
+                    <option value="machine">TM</option>
+                    <option value="egg">Egg move</option>
+                    <option value="tutor">Tutor</option>
+                </select>
                 <div class="mv-power">
                     <span>Power</span>
                     <input type="number" min="0" max="300" placeholder="Min" data-moves-filter="minPower" aria-label="Minimum power" />
@@ -863,6 +952,7 @@ function openMovesView(pokemon) {
                     <thead>
                         <tr>
                             <th data-moves-sort="name">Move</th>
+                            <th data-moves-sort="learn">How it's learned</th>
                             <th data-moves-sort="type">Type</th>
                             <th data-moves-sort="category">Category</th>
                             <th data-moves-sort="power" class="num">Power</th>
@@ -974,7 +1064,7 @@ function renderMovesViewRows() {
     const body = modalContent.querySelector('[data-moves-body]');
     if (!body || !movesView.pokemon) return;
 
-    const { term, type, category, sortKey, sortDir } = movesView;
+    const { term, type, category, learnMethod, sortKey, sortDir } = movesView;
     const minPower = movesView.minPower === '' ? null : Number(movesView.minPower);
     const maxPower = movesView.maxPower === '' ? null : Number(movesView.maxPower);
     const needsData = Boolean(type || category || minPower !== null || maxPower !== null);
@@ -983,11 +1073,13 @@ function renderMovesViewRows() {
     let rows = movesView.pokemon.moves.map((move) => ({
         name: move.name,
         label: capitalizeWords(move.name),
+        learn: move.learn || [],
         data: moveDataCache[move.name] || null
     }));
 
     rows = rows.filter((row) => {
         if (normalizedTerm && !row.name.replace(/-/g, ' ').includes(normalizedTerm)) return false;
+        if (learnMethod && !row.learn.some(([method]) => method === learnMethod)) return false;
         if (!needsData) return true;
         if (!row.data) return false; // todavía no se cargó: no se puede filtrar
         if (type && row.data.type !== type) return false;
@@ -1002,6 +1094,7 @@ function renderMovesViewRows() {
 
     const sortValue = (row) => {
         if (sortKey === 'name') return row.name;
+        if (sortKey === 'learn') return learnSortValue(row.learn);
         if (!row.data) return sortKey === 'type' || sortKey === 'category' ? '~' : -1;
         if (sortKey === 'type') return row.data.type;
         if (sortKey === 'category') return row.data.category;
@@ -1017,19 +1110,23 @@ function renderMovesViewRows() {
     });
 
     body.innerHTML = rows.length === 0
-        ? `<tr><td colspan="5" class="mv-empty">${needsData && movesView.done < movesView.total ? 'Loading move data…' : 'No moves match these filters.'}</td></tr>`
+        ? `<tr><td colspan="6" class="mv-empty">${needsData && movesView.done < movesView.total ? 'Loading move data…' : 'No moves match these filters.'}</td></tr>`
         : rows.map((row) => {
             const isOpen = movesView.openMove === row.name;
+            const learnCell = row.learn.length > 0
+                ? `<div class="mv-learn-list">${row.learn.slice().sort((a, b) => learnSortValue([a]) - learnSortValue([b])).map(learnChipHtml).join('')}</div>`
+                : '<span class="mv-pending">—</span>';
             const detailRow = isOpen
-                ? `<tr class="mv-detail-row"><td colspan="5"><div class="mv-detail">${movesViewDetailHtml(row.name)}</div></td></tr>`
+                ? `<tr class="mv-detail-row"><td colspan="6"><div class="mv-detail">${movesViewDetailHtml(row.name)}</div></td></tr>`
                 : '';
             if (!row.data) {
-                return `<tr class="mv-row ${isOpen ? 'open' : ''}" data-move-name="${row.name}"><td>${row.label}</td><td class="mv-pending" colspan="4">…</td></tr>${detailRow}`;
+                return `<tr class="mv-row ${isOpen ? 'open' : ''}" data-move-name="${row.name}"><td>${row.label}</td><td>${learnCell}</td><td class="mv-pending" colspan="4">…</td></tr>${detailRow}`;
             }
             const d = row.data;
             return `
                 <tr class="mv-row ${isOpen ? 'open' : ''}" data-move-name="${row.name}">
                     <td>${row.label}</td>
+                    <td>${learnCell}</td>
                     <td><span class="mv-type mv-type-${d.type}">${translateType(d.type)}</span></td>
                     <td><span class="mv-cat mv-cat-${d.category}">${MOVE_CATEGORY_LABELS[d.category] || d.category}</span></td>
                     <td class="num">${movesViewPowerCell(d)}</td>
@@ -1140,7 +1237,7 @@ pokemonModal.addEventListener('click', (event) => {
         return;
     }
     if (event.target.closest('[data-moves-reset]')) {
-        Object.assign(movesView, { term: '', type: '', category: '', minPower: '', maxPower: '' });
+        Object.assign(movesView, { term: '', type: '', category: '', learnMethod: '', minPower: '', maxPower: '' });
         modalContent.querySelectorAll('[data-moves-filter]').forEach((el) => { el.value = ''; });
         renderMovesViewRows();
         return;
